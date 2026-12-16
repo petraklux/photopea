@@ -1,6 +1,6 @@
 # Photopea Docker（字体精简版）
 
-说明：中文只有Noto Sans SC，Noto Serif SC这二个字体。在编辑图像需输入中文时手动选择这二种字体
+说明：中文只有Noto Sans SC，Noto Serif SC字体。在编辑图像需输入中文时手动选择这二种字体
 
 ## 项目结构
 
