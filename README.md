@@ -136,7 +136,7 @@ python3 download_fonts.py --manifest /tmp/photopea-fonts.json --workers 24
 常见保留字体包括：
 
 - 英文：Arial、Calibri、Cambria、Comic Sans MS、Consolas、Courier New、Georgia、Impact、Segoe UI、Tahoma、Times New Roman、Trebuchet MS、Verdana、Roboto、Open Sans、Lato、Montserrat、Inter、Poppins、Nunito、Ubuntu、Liberation Sans/Serif/Mono、DejaVu Sans/Serif/Mono 等。
-- 中文：Noto Sans/Serif SC、Noto Sans/Serif TC/HK、思源黑体/思源宋体、微软雅黑、宋体、黑体、楷体、仿宋、霞鹜文楷等。
+- 中文：Noto Sans SC、Noto Serif SC、微软雅黑、宋体、黑体、楷体、仿宋、霞鹜文楷等。
 
 字体筛选采用严格字体家族白名单，不再默认保留所有 ASCII/拉丁字体；日文、韩文及其他非目标文字系统字体会排除。未列入白名单的字体即使支持英文或中文，也不会下载。需要增加字体家族时，可在 `filter_fonts.py` 的 `EN_KEEP_FAMILIES` 或 `ZH_KEEP_FAMILIES` 中添加名称。建议先单独运行预览并检查保留清单；筛选规则变化后，重新构建时应清理 Docker 构建缓存，以免复用旧的字体下载层。
 
