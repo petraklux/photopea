@@ -1,6 +1,6 @@
 services:
   photopea:
-    image: ramuses/photopea:latest
+    image: petraklux/photopea:latest
     container_name: photopea
     restart: unless-stopped
     ports:
