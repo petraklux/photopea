@@ -31,7 +31,7 @@
 也可以在 GitHub → Actions → Build Photopea Docker Image → Run workflow 手动触发。
 
 
-也可以直接使用 Docker：
+使用 Docker：
 
 ```bash
 docker run -d \
@@ -43,9 +43,4 @@ docker run -d \
 
 浏览器访问：`http://服务器IP:8887`
 
-查看日志：
-
-```bash
-docker logs -f photopea
-```
 
