@@ -1,0 +1,132 @@
+name: Build Photopea Docker Image
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - version.txt
+      - Dockerfile
+      - filter_fonts.py
+      - download_fonts.py
+      - compose.yaml
+      - README.md
+      - build-info.json
+      - .github/workflows/build.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: photopea-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and publish multi-architecture image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read and validate version
+        id: version
+        shell: bash
+        run: |
+          version="$(tr -d '[:space:]' < version.txt)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "Invalid version in version.txt: $version"
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Generate build record and changelog
+        env:
+          APP_VERSION: ${{ steps.version.outputs.value }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ]; then
+            echo "DOCKERHUB_USERNAME secret is required (set it to petraklux)."
+            exit 1
+          fi
+          commit="$(git rev-parse HEAD)"
+          short_commit="${commit:0:12}"
+          build_date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          image="${DOCKERHUB_USERNAME}/photopea"
+          printf '{\n  "image": "%s",\n  "version": "%s",\n  "source_commit": "%s",\n  "build_date_utc": "%s",\n  "platforms": ["linux/amd64", "linux/arm64"]\n}\n' \
+            "$image" "$APP_VERSION" "$commit" "$build_date" > build-info.json
+          {
+            echo "# Photopea ${APP_VERSION}"
+            echo
+            echo "- Build date (UTC): ${build_date}"
+            echo "- Git commit: ${commit}"
+            echo "- Docker image: ${image}:${APP_VERSION}"
+            echo "- Platforms: linux/amd64, linux/arm64"
+            echo
+            echo "## Changes"
+            git log -10 --pretty=format:'- %s (%h)' || true
+            echo
+          } > build-record.md
+          previous_tag="$(git tag --sort=-version:refname | head -n1)"
+          if [ -n "$previous_tag" ]; then
+            git log "${previous_tag}..HEAD" --pretty=format:'- %s (%h)' > release-notes.md
+          else
+            git log -10 --pretty=format:'- %s (%h)' > release-notes.md
+          fi
+          echo "BUILD_COMMIT=${short_commit}" >> "$GITHUB_ENV"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            IMAGE_VERSION=${{ steps.version.outputs.value }}
+            VCS_REF=${{ github.sha }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/photopea:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/photopea:${{ steps.version.outputs.value }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Create GitHub release with generated notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          tag="v${APP_VERSION}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; skipping release creation."
+          else
+            gh release create "$tag" --title "Photopea ${APP_VERSION}" \
+              --notes-file release-notes.md build-record.md
+          fi
+
+      - name: Upload build record
+        uses: actions/upload-artifact@v4
+        with:
+          name: photopea-build-${{ steps.version.outputs.value }}
+          path: |
+            build-info.json
+            build-record.md
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 90
