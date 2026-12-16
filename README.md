@@ -1,6 +1,5 @@
 # Photopea Docker（字体精简版）
 
-基于 GitFlic 上游 Photopea 项目构建静态网站镜像。构建时先更新主资源和字体索引，再筛选字体，**只下载保留的字体**，最后由容器内的 `serve.py`（仅标准库）提供网页，直接用 `IP:8887` 访问。支持 `linux/amd64` 和 `linux/arm64`。
 
 ## 项目结构
 
