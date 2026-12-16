@@ -8,6 +8,7 @@ on:
     paths:
       - version.txt
       - Dockerfile
+      - nginx.conf
       - filter_fonts.py
       - .github/workflows/build.yml
 
@@ -39,6 +40,19 @@ jobs:
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
 
+      # A push must not silently overwrite an already-released version tag.
+      # Manual dispatch is allowed to rebuild the same version on purpose.
+      - name: Refuse to reuse a released version on push
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          if gh release view "v${APP_VERSION}" >/dev/null 2>&1; then
+            echo "Release v${APP_VERSION} already exists. Bump version.txt before pushing."
+            exit 1
+          fi
+
       - name: Generate build record and changelog
         env:
           APP_VERSION: ${{ steps.version.outputs.value }}
@@ -68,11 +82,41 @@ jobs:
           fi
           echo "BUILD_COMMIT=${short_commit}" >> "$GITHUB_ENV"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      # Build the native-arch image first and smoke-test it. The builder
+      # stage runs on BUILDPLATFORM and is shared by both target arches,
+      # so the multi-arch push below reuses these cached layers and only
+      # copies the runtime layers per arch (no QEMU needed).
+      - name: Build amd64 image for smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: photopea:smoke-test
+          build-args: |
+            IMAGE_VERSION=${{ steps.version.outputs.value }}
+            VCS_REF=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        run: |
+          docker run -d --name photopea-smoke -p 8887:8887 photopea:smoke-test
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:8887/ -o /tmp/index.html; then
+              echo "HTTP OK on attempt $i"
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8887/ -o /tmp/index.html
+          grep -qi "photopea" /tmp/index.html
+          docker logs photopea-smoke
+          docker rm -f photopea-smoke
 
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
@@ -80,7 +124,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push multi-arch image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -96,6 +140,8 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: Create GitHub release with generated notes
         env:
