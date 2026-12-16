@@ -30,5 +30,5 @@ docker run -d --name photopea --restart unless-stopped -p 8887:8887 petraklux/ph
 ```bash
 docker pull petraklux/photopea:latest
 docker rm -f photopea
-docker compose up -d   # 或重新执行上面的 docker run
+重新执行上面的 docker run
 ```
