@@ -2,87 +2,172 @@ name: Build Photopea Docker Image
 
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: 即使版本和上游都没变化也重新构建
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 20 * * 0"   # 北京时间每周一 04:00，检查上游是否有新提交
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - version.txt
       - Dockerfile
-      - filter_fonts.py
+      - serve.py
       - download_fonts.py
-      - compose.yaml
-      - README.md
-      - build-info.json
+      - latin-fonts.txt
+      - filter_fonts.py
       - .github/workflows/build.yml
 
 permissions:
   contents: write
 
 concurrency:
-  group: photopea-image-${{ github.ref }}
+  group: photopea-image
   cancel-in-progress: false
 
+env:
+  UPSTREAM_REPO: https://gitflic.ru/project/photopea-v2/photopea-v-2.git
+
 jobs:
-  build:
-    name: Build and publish multi-architecture image
+  check:
+    name: Check version and upstream
     runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.ver.outputs.build }}
+      version: ${{ steps.ver.outputs.version }}
+      upstream: ${{ steps.ver.outputs.upstream }}
+      bundles: ${{ steps.ver.outputs.bundles }}
+      fp: ${{ steps.ver.outputs.fp }}
+      tag: ${{ steps.ver.outputs.tag }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+
+      - name: Resolve version, upstream commit and release tag
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < version.txt)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "version.txt 内容无效: $version"; exit 1
+          fi
+          upstream="$(git ls-remote "$UPSTREAM_REPO" HEAD | cut -f1)"
+          if [[ ! "$upstream" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "无法获取上游提交: '$upstream'"; exit 1
+          fi
+          # Updater.py 构建时是从 photopea.com 现下载站点文件的（仓库提交只影响补丁脚本），
+          # 所以还要读取线上 index.html 引用的资源版本号，作为"站点是否更新"的依据
+          index="$(curl -fsSL --retry 3 https://photopea.com/index.html)"
+          bundles=""
+          for pat in 'style/all[0-9]+\.css' 'code/ext/ext[0-9]+\.js' 'code/dbs/DBS[0-9]+\.js' 'code/pp/pp[0-9]+\.js'; do
+            m="$(grep -oE "$pat" <<<"$index" | head -n1 || true)"
+            [ -n "$m" ] || { echo "index.html 中找不到 $pat"; exit 1; }
+            bundles+="$m "
+          done
+          bundles="${bundles% }"
+          fp="$(printf '%s|%s' "$upstream" "$bundles" | sha256sum | cut -c1-12)"
+          # 不可变标签 = 打包版本 + 指纹（上游脚本提交 + 站点资源版本）
+          tag="v${version}-${fp}"
+          {
+            echo "version=$version"
+            echo "upstream=$upstream"
+            echo "bundles=$bundles"
+            echo "fp=$fp"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+          build=true
+          if [ "$FORCE" != "true" ] && gh release view "$tag" >/dev/null 2>&1; then
+            if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+              echo "发布 $tag 已存在。修改 Dockerfile/serve.py 等后请先提升 version.txt。"; exit 1
+            fi
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "标签 $tag，是否构建: $build" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build, test and publish
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: petraklux/photopea
+      VERSION: ${{ needs.check.outputs.version }}
+      UPSTREAM: ${{ needs.check.outputs.upstream }}
+      BUNDLES: ${{ needs.check.outputs.bundles }}
+      FP: ${{ needs.check.outputs.fp }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Read and validate version
-        id: version
-        shell: bash
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build date
+        id: meta
+        run: echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      # 先构建 amd64 并冒烟测试；多架构推送复用同一份缓存（静态资源与架构无关）。
+      - name: Build amd64 image for smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: photopea:smoke-test
+          build-args: |
+            IMAGE_VERSION=${{ env.VERSION }}
+            VCS_REF=${{ github.sha }}
+            UPSTREAM_REV=${{ env.UPSTREAM }}
+            SITE_REV=${{ env.FP }}
+            BUILD_DATE=${{ steps.meta.outputs.date }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
         run: |
-          version="$(tr -d '[:space:]' < version.txt)"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
-            echo "Invalid version in version.txt: $version"
-            exit 1
-          fi
-          echo "value=$version" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          # 按 compose.yaml 的加固方式运行，测的就是实际部署形态
+          docker run -d --name photopea-smoke --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            -p 8887:8887 photopea:smoke-test
+          trap 'docker logs photopea-smoke || true; docker rm -f photopea-smoke >/dev/null 2>&1 || true' EXIT
+          base=http://127.0.0.1:8887
 
-      - name: Generate build record and changelog
-        env:
-          APP_VERSION: ${{ steps.version.outputs.value }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-        run: |
-          if [ -z "$DOCKERHUB_USERNAME" ]; then
-            echo "DOCKERHUB_USERNAME secret is required (set it to petraklux)."
-            exit 1
-          fi
-          commit="$(git rev-parse HEAD)"
-          short_commit="${commit:0:12}"
-          build_date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          image="${DOCKERHUB_USERNAME}/photopea"
-          printf '{\n  "image": "%s",\n  "version": "%s",\n  "source_commit": "%s",\n  "build_date_utc": "%s",\n  "platforms": ["linux/amd64", "linux/arm64"]\n}\n' \
-            "$image" "$APP_VERSION" "$commit" "$build_date" > build-info.json
-          {
-            echo "# Photopea ${APP_VERSION}"
-            echo
-            echo "- Build date (UTC): ${build_date}"
-            echo "- Git commit: ${commit}"
-            echo "- Docker image: ${image}:${APP_VERSION}"
-            echo "- Platforms: linux/amd64, linux/arm64"
-            echo
-            echo "## Changes"
-            git log -10 --pretty=format:'- %s (%h)' || true
-            echo
-          } > build-record.md
-          previous_tag="$(git tag --sort=-version:refname | head -n1)"
-          if [ -n "$previous_tag" ]; then
-            git log "${previous_tag}..HEAD" --pretty=format:'- %s (%h)' > release-notes.md
-          else
-            git log -10 --pretty=format:'- %s (%h)' > release-notes.md
-          fi
-          echo "BUILD_COMMIT=${short_commit}" >> "$GITHUB_ENV"
+          for i in $(seq 1 20); do
+            curl -fsS "$base/" -o /dev/null && break
+            sleep 2
+          done
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+          curl -fsS "$base/" | grep -qi photopea
+          curl -fsSI "$base/" | grep -qi '^cross-origin-opener-policy: same-origin'
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+          # 字体索引必须存在、非 root 用户可读，并且预压缩文件生效
+          files="$(docker exec photopea-smoke sh -c 'cd /srv/photopea && ls code/dbs/DBS*.js')"
+          [ -n "$files" ]
+          for f in $files; do
+            curl -fsS "$base/$f" -o /dev/null
+          done
+          first="$(echo "$files" | head -n1)"
+          curl -fsSI -H 'Accept-Encoding: gzip' "$base/$first" | grep -qi '^content-encoding: gzip'
+          # 目录不能被列出
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/code/")" = 404 ]
+
+          # 字体：缩略图可访问，且确实有字体文件
+          curl -fsSI "$base/rsrc/fonts/fonts.png" >/dev/null
+          [ "$(docker exec photopea-smoke find /srv/photopea/rsrc/fonts -type f ! -name fonts.png ! -name '*.gz' | wc -l)" -gt 0 ]
+
+          # 不应带上备份文件；构建信息要和本次一致
+          [ -z "$(docker exec photopea-smoke find /srv/photopea -name '*.bak')" ]
+          curl -fsS "$base/build-info.json" | grep -q "\"version\": \"$VERSION\""
+          curl -fsS "$base/build-info.json" | grep -q "\"upstream_commit\": \"$UPSTREAM\""
+          echo "smoke test passed"
 
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
@@ -90,43 +175,97 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push multi-arch image
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
-            IMAGE_VERSION=${{ steps.version.outputs.value }}
+            IMAGE_VERSION=${{ env.VERSION }}
             VCS_REF=${{ github.sha }}
+            UPSTREAM_REV=${{ env.UPSTREAM }}
+            SITE_REV=${{ env.FP }}
+            BUILD_DATE=${{ steps.meta.outputs.date }}
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/photopea:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/photopea:${{ steps.version.outputs.value }}
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:${{ env.TAG }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-      - name: Create GitHub release with generated notes
+      - name: Generate build record and changelog
         env:
           GH_TOKEN: ${{ github.token }}
-          APP_VERSION: ${{ steps.version.outputs.value }}
         run: |
-          tag="v${APP_VERSION}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists; skipping release creation."
+          set -euo pipefail
+          prev_tag="$(gh release list --limit 5 --json tagName \
+            --jq "[.[] | select(.tagName != \"$TAG\")][0].tagName // \"\"")"
+          prev_body=""
+          [ -n "$prev_tag" ] && prev_body="$(gh release view "$prev_tag" --json body --jq .body || true)"
+          prev_up="$(grep -oE '上游脚本提交：`[0-9a-f]{12}`' <<<"$prev_body" | grep -oE '[0-9a-f]{12}' | head -n1 || true)"
+          prev_bundles="$(sed -n 's/^- 站点包：//p' <<<"$prev_body" | head -n1)"
+          short="${UPSTREAM:0:12}"
+          fonts="$(docker run --rm --entrypoint sh photopea:smoke-test -c \
+            "find /srv/photopea/rsrc/fonts -type f ! -name fonts.png ! -name '*.gz' | wc -l; du -sh /srv/photopea/rsrc/fonts | cut -f1" | paste -sd' ')"
+          {
+            echo "## 构建记录"
+            echo "- 打包版本：${VERSION}"
+            echo "- 上游脚本提交：\`${short}\`"
+            echo "- 站点包：${BUNDLES}"
+            echo "- 字体：${fonts%% *} 个文件，${fonts##* }"
+            echo "- 镜像标签：\`${IMAGE}:latest\`、\`${IMAGE}:${VERSION}\`、\`${IMAGE}:${TAG}\`"
+            echo "- 架构：linux/amd64、linux/arm64"
+            echo "- 构建时间（UTC）：${{ steps.meta.outputs.date }}"
+            echo "- 本仓库提交：${GITHUB_SHA}"
+            echo "- 运行日志：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            echo "## Photopea 站点变化"
+            if [ -z "$prev_bundles" ]; then
+              echo "首次发布，无对比基线。"
+            elif [ "$prev_bundles" = "$BUNDLES" ]; then
+              echo "站点资源版本无变化。"
+            else
+              echo "- 之前：${prev_bundles}"
+              echo "- 现在：${BUNDLES}"
+            fi
+            echo
+            echo "## 上游脚本仓库变更"
+            if [ -z "$prev_up" ]; then
+              echo "首次发布，无对比基线。"
+            elif [ "$prev_up" = "$short" ]; then
+              echo "无变化。"
+            elif git clone -q --bare --filter=blob:none --depth 200 --single-branch "$UPSTREAM_REPO" up.git 2>/dev/null \
+                 && log="$(git -C up.git log --pretty='- %s (%h)' "${prev_up}..${UPSTREAM}" 2>/dev/null)" && [ -n "$log" ]; then
+              echo "$log" | head -n 50
+            else
+              echo "无法获取提交记录（${prev_up} → ${short}）。"
+            fi
+            echo
+            echo "## 打包变更（本仓库）"
+            if [ -n "$prev_tag" ] && git rev-parse -q --verify "refs/tags/$prev_tag" >/dev/null; then
+              git log "${prev_tag}..HEAD" --pretty='- %s (%h)' | head -n 30
+            else
+              git log -10 --pretty='- %s (%h)'
+            fi
+          } > release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file release-notes.md
           else
-            gh release create "$tag" --title "Photopea ${APP_VERSION}" \
-              --notes-file release-notes.md build-record.md
+            gh release create "$TAG" --target "$GITHUB_SHA" \
+              --title "Photopea ${VERSION} (${UPSTREAM:0:12})" --notes-file release-notes.md
           fi
 
-      - name: Upload build record
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: photopea-build-${{ steps.version.outputs.value }}
-          path: |
-            build-info.json
-            build-record.md
-            release-notes.md
-          if-no-files-found: error
+          name: photopea-build-${{ env.TAG }}
+          path: release-notes.md
           retention-days: 90
