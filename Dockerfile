@@ -97,7 +97,10 @@ LABEL org.opencontainers.image.title="Photopea" \
       org.opencontainers.image.created="$BUILD_DATE"
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 ROOT=/srv/photopea PORT=8887
-COPY --chmod=0644 serve.py /app/serve.py
+# 先用 WORKDIR 建目录：COPY --chmod 会连自动创建的父目录一起改权限，
+# 目录变成 0644（无执行位）后，非 root 用户就进不去了。
+WORKDIR /app
+COPY --chmod=0644 serve.py ./serve.py
 COPY --from=builder /build/photopea/www.photopea.com /srv/photopea
 
 USER 10001:10001
