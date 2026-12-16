@@ -2,20 +2,6 @@
 
 说明：中文只有Noto Sans SC和Noto Serif SC字体，在编辑图像需输入中文时手动选择这二种字体。英文也只有一些常用字体。
 
-## 项目结构
-
-```text
-.
-├── .github/workflows/build.yml
-├── Dockerfile
-├── filter_fonts.py    # 决定保留哪些字体，改写字体索引和 fonts.png 缩略图
-├── download_fonts.py  # 并行下载保留的字体
-├── latin-fonts.txt    # 保留的英文字体家族白名单（可自行增删）
-├── serve.py           # 静态文件服务
-├── compose.yaml
-├── version.txt
-└── README.md
-```
 
 ## 运行容器
 
