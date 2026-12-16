@@ -176,6 +176,22 @@ def process_database(path: Path, apply: bool) -> tuple[set[Path], set[str], int,
     return referenced, kept_urls, len(original), len(kept)
 
 
+def active_dbs_files(dbs_files: list[Path]) -> list[Path]:
+    """Return only the DBS index files referenced by index.html.
+
+    The upstream tree ships stale DBS*.js snapshots next to the current one.
+    Their font URLs are outdated (hundreds 404 on the server), so they must
+    not contribute to the keep-list/manifest. Fall back to all files when
+    index.html is missing or references none of them.
+    """
+    index = ROOT / "index.html"
+    if not index.is_file():
+        return dbs_files
+    referenced = set(re.findall(r"code/dbs/(DBS[^/\"']+\.js)", index.read_text(encoding="utf-8", errors="ignore")))
+    active = [p for p in dbs_files if p.name in referenced]
+    return active or dbs_files
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Filter Photopea fonts safely")
     parser.add_argument("--apply", action="store_true", help="write indexes and delete unreferenced font files")
@@ -186,7 +202,11 @@ def main() -> int:
 
     if not ROOT.is_dir():
         raise FileNotFoundError(f"Photopea root does not exist: {ROOT}")
-    dbs_files = sorted((ROOT / "code" / "dbs").glob("DBS*.js"))
+    all_dbs_files = sorted((ROOT / "code" / "dbs").glob("DBS*.js"))
+    dbs_files = active_dbs_files(all_dbs_files)
+    stale_dbs_files = [p for p in all_dbs_files if p not in dbs_files]
+    for stale in stale_dbs_files:
+        print(f"  Ignoring stale font index not referenced by index.html: {stale.name}")
     if not dbs_files:
         raise FileNotFoundError(f"No DBS*.js files found under {ROOT / 'code' / 'dbs'}")
 
@@ -234,6 +254,9 @@ def main() -> int:
     # Re-parse and write only after every database passed validation.
     for db_path, _, _ in plans:
         process_database(db_path, apply=True)
+    for stale in stale_dbs_files:
+        stale.unlink()
+        print(f"  Removed stale font index: {stale.name}")
 
     if args.manifest_out:
         args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
