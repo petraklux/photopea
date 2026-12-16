@@ -1,0 +1,156 @@
+# 保留的常用英文（拉丁字母）字体家族，一行一个，不区分大小写和空格。
+# 同一家族的所有字重/样式都会保留。想多留或少留，改这个文件即可。
+# 构建日志会列出"这里写了但字体库里没找到"的名字，方便校对。
+
+# --- 系统常见字体及其开源等价字体 ---
+Arial
+Arimo
+Liberation Sans
+Helvetica
+Times New Roman
+Tinos
+Liberation Serif
+Courier New
+Cousine
+Liberation Mono
+Georgia
+Verdana
+Tahoma
+Trebuchet MS
+Impact
+Comic Sans MS
+Calibri
+Carlito
+Cambria
+Caladea
+Palatino
+Garamond
+Segoe UI
+DejaVu Sans
+DejaVu Serif
+DejaVu Sans Mono
+
+# 你原来的名单里有、需要保留的系统字体
+Arial Black
+Arial Narrow
+Candara
+Consolas
+Lucida Console
+Lucida Sans
+Lucida Sans Unicode
+Lucida Grande
+Palatino Linotype
+
+# --- 无衬线 ---
+Roboto
+Roboto Condensed
+Roboto Serif
+Open Sans
+Open Sans Condensed
+Noto Sans
+Noto Sans Display
+Lato
+Montserrat
+Poppins
+Inter
+Oswald
+Raleway
+Nunito
+Nunito Sans
+Ubuntu
+PT Sans
+Source Sans Pro
+Source Sans 3
+Work Sans
+Rubik
+Fira Sans
+Fira Sans Condensed
+Quicksand
+Karla
+Barlow
+Barlow Condensed
+Barlow Semi Condensed
+Mulish
+DM Sans
+DM Serif Display
+DM Serif Text
+Cabin
+Josefin Sans
+Archivo
+Titillium Web
+Asap
+Maven Pro
+Varela Round
+Sora
+Manrope
+Plus Jakarta Sans
+Outfit
+Lexend
+Jost
+Public Sans
+Figtree
+Urbanist
+IBM Plex Sans
+IBM Plex Sans Condensed
+Comfortaa
+Exo 2
+Teko
+Anton
+Bebas Neue
+Staatliches
+Righteous
+Orbitron
+Yanone Kaffeesatz
+
+# --- 衬线 ---
+Playfair Display
+Merriweather
+PT Serif
+Noto Serif
+Source Serif Pro
+Source Serif 4
+Roboto Slab
+Libre Baskerville
+Crimson Text
+EB Garamond
+Cormorant
+Cormorant Garamond
+Lora
+Bitter
+Arvo
+Zilla Slab
+Vollkorn
+Domine
+Old Standard TT
+Cinzel
+Abril Fatface
+Alfa Slab One
+IBM Plex Serif
+
+# --- 等宽 ---
+Roboto Mono
+Source Code Pro
+Fira Code
+Fira Mono
+JetBrains Mono
+Inconsolata
+Space Mono
+Courier Prime
+IBM Plex Mono
+Noto Sans Mono
+Ubuntu Mono
+PT Mono
+
+# --- 手写 / 装饰 ---
+Lobster
+Pacifico
+Dancing Script
+Caveat
+Indie Flower
+Shadows Into Light
+Permanent Marker
+Great Vibes
+Satisfy
+Amatic SC
+Bangers
+Press Start 2P

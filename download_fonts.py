@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
-"""Download only the font files listed in a filtered Photopea font manifest."""
+"""Download only the font files listed in a filtered Photopea font manifest.
+
+在原有实现（urllib、线程池、重试、安全路径检查）基础上：
+- 上游已不存在的字体（HTTP 404）只警告并跳过，不再让整个构建失败；
+  filter_fonts.py --drop-missing 会把它们从索引里去掉。缺失超过 5% 才终止（通常说明上游目录结构变了）。
+- 其余错误重试后仍失败则终止构建，绝不悄悄漏字体。
+- 校验 Content-Length，处理 IncompleteRead 等 http.client 异常（可重试）。
+- 日志按进度汇总，不再每个字体一行。
+"""
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import random
@@ -15,6 +24,7 @@ from urllib.parse import quote, urljoin
 from urllib.request import Request, urlopen
 
 DEFAULT_BASE_URL = "https://www.photopea.com/rsrc/fonts/"
+MAX_MISSING_RATIO = 0.05
 
 
 def safe_relative_path(value: str) -> PurePosixPath:
@@ -26,14 +36,15 @@ def safe_relative_path(value: str) -> PurePosixPath:
     return path
 
 
-def download_one(item: str, root: Path, base_url: str, timeout: int, retries: int) -> tuple[str, int]:
+def download_one(item: str, root: Path, base_url: str, timeout: int, retries: int) -> tuple[str, str, int]:
+    """返回 (路径, 状态, 字节数)，状态为 cached / ok / missing；失败抛 RuntimeError。"""
     relative = safe_relative_path(item)
     destination = root.joinpath(*relative.parts)
     destination.parent.mkdir(parents=True, exist_ok=True)
     url = urljoin(base_url, quote(relative.as_posix(), safe="/"))
 
     if destination.is_file() and destination.stat().st_size > 0:
-        return item, destination.stat().st_size
+        return item, "cached", destination.stat().st_size
 
     last_error: Exception | None = None
     for attempt in range(retries + 1):
@@ -41,6 +52,7 @@ def download_one(item: str, root: Path, base_url: str, timeout: int, retries: in
         try:
             request = Request(url, headers={"User-Agent": "Photopea-font-mirror/1.0", "Accept": "*/*"})
             with urlopen(request, timeout=timeout) as response:
+                expected = response.headers.get("Content-Length")
                 fd, temp_name = tempfile.mkstemp(prefix=destination.name + ".", dir=str(destination.parent))
                 size = 0
                 with os.fdopen(fd, "wb") as output:
@@ -52,13 +64,20 @@ def download_one(item: str, root: Path, base_url: str, timeout: int, retries: in
                         size += len(chunk)
                 if size == 0:
                     raise IOError(f"Empty response for {url}")
+                if expected and expected.isdigit() and int(expected) != size:
+                    raise IOError(f"Truncated download for {url}: {size} of {expected} bytes")
+                os.chmod(temp_name, 0o644)  # mkstemp 默认 0600，运行时的非 root 用户读不到
                 os.replace(temp_name, destination)
                 temp_name = None
-                return item, size
-        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+                return item, "ok", size
+        except HTTPError as exc:
             last_error = exc
-            if isinstance(exc, HTTPError) and exc.code == 404:
-                break
+            if exc.code == 404:
+                return item, "missing", 0
+            if attempt < retries:
+                time.sleep(min(2 ** attempt + random.random(), 10))
+        except (URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+            last_error = exc
             if attempt < retries:
                 time.sleep(min(2 ** attempt + random.random(), 10))
         finally:
@@ -86,8 +105,11 @@ def main() -> int:
     if not 1 <= args.workers <= 128:
         raise ValueError("--workers must be between 1 and 128")
 
-    print(f"Downloading {len(urls)} retained fonts with {args.workers} workers")
+    print(f"Downloading {len(urls)} retained fonts with {args.workers} workers", flush=True)
+    started = time.time()
+    stats = {"ok": 0, "cached": 0, "missing": 0}
     total_bytes = 0
+    missing: list[str] = []
     failures: list[str] = []
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
         futures = {
@@ -99,16 +121,28 @@ def main() -> int:
             completed += 1
             item = futures[future]
             try:
-                _, size = future.result()
+                _, status, size = future.result()
+                stats[status] += 1
                 total_bytes += size
-                print(f"[{completed}/{len(urls)}] OK {item} ({size:,} bytes)", flush=True)
+                if status == "missing":
+                    missing.append(item)
+                    print(f"MISSING (HTTP 404) {item}", flush=True)
             except Exception as exc:
                 failures.append(f"{item}: {exc}")
-                print(f"[{completed}/{len(urls)}] FAILED {item}: {exc}", flush=True)
+                print(f"FAILED {item}: {exc}", flush=True)
+            if completed % 100 == 0 or completed == len(urls):
+                print(f"  [{completed}/{len(urls)}] {time.time() - started:.0f}s", flush=True)
 
+    print(f"Completed: {stats['ok']} downloaded, {stats['cached']} already present, "
+          f"{stats['missing']} missing upstream (404), {len(failures)} failed; "
+          f"{total_bytes / (1024 * 1024):.2f} MiB in {time.time() - started:.0f}s")
     if failures:
         raise RuntimeError(f"{len(failures)} font downloads failed:\n" + "\n".join(failures))
-    print(f"Completed: {len(urls)} fonts, {total_bytes / (1024 * 1024):.2f} MiB")
+    if len(missing) > max(2, int(len(urls) * MAX_MISSING_RATIO)):
+        raise RuntimeError(
+            f"{len(missing)} of {len(urls)} fonts are missing upstream (>{MAX_MISSING_RATIO:.0%}); "
+            "the upstream font layout may have changed. Refusing to publish an image without those fonts."
+        )
     return 0
 
 
