@@ -21,20 +21,35 @@ ROOT = Path(os.environ.get("PHOTOPEA_ROOT", "www.photopea.com")).resolve()
 FONTS_DIR = (ROOT / "rsrc" / "fonts").resolve()
 FONT_EXT_RE = re.compile(r"\.(otf|ttc|ttf|woff2)$", re.IGNORECASE)
 
-# Match normalized family names or relative font paths. Keep this list conservative.
-ZH_KEEP_KEYWORDS = (
-    "notosanssc", "notoserifsc", "sourcehansans", "sourcehanserif",
-    "zcool", "mashanzheng", "longcang", "liujianmaocao", "pingfang",
-    "yahei", "simsun", "simhei", "kaiti", "wenquanyi",
-)
-EXCLUDE_KEYWORDS = (
-    "notosansjp", "notoserifjp", "notosanskr", "notoserifkr",
-    "notosanstc", "notoseriftc", "notosanshk", "arabic", "hebrew",
-    "devanagari", "thai", "tamil", "bengali", "telugu", "kannada",
-    "malayalam", "gujarati", "gurmukhi", "sinhala", "khmer", "myanmar",
-    "georgian", "armenian", "ethiopic",
+# Strict allowlist: keep only commonly used Latin/English and Chinese families.
+# Prefix matching retains family variants (e.g. Arial Bold / Roboto Condensed).
+EN_KEEP_FAMILIES = (
+    "arial", "arialblack", "arialnarrow", "calibri", "cambria", "candara",
+    "comic sans ms", "consolas", "couriernew", "georgia", "impact",
+    "lucida", "palatino", "segoeui", "tahoma", "timesnewroman",
+    "trebuchetms", "verdana", "roboto", "opensans", "lato", "montserrat",
+    "inter", "poppins", "nunito", "raleway", "oswald", "ubuntu", "firasans",
+    "sourcesans", "sourceserif", "playfairdisplay", "merriweather", "worksans",
+    "rubik", "ptsans", "ptserif", "barlow", "mulish", "quicksand", "manrope",
+    "karla", "dmsans", "dmserif", "ibmplex", "inconsolata", "jetbrainsmono",
+    "sourcecodepro", "liberationsans", "liberationserif", "liberationmono",
+    "dejavusans", "dejavuserif", "dejavusansmono", "notosans", "notoserif",
+    "notosansmono",
 )
 
+ZH_KEEP_FAMILIES = (
+    "notosanssc", "notoserifsc",
+    "microsoftyahei", "yahei", "simsun", "simhei",
+    "kaiti", "fangsong", "lxgw",
+)
+
+# Explicitly exclude non-target writing systems even if a family has a Latin name.
+EXCLUDE_KEYWORDS = (
+    "notosansjp", "notoserifjp", "notosanskr", "notoserifkr",
+    "sourcehansansjp", "sourcehanserifjp", "sourcehansanskr", "sourcehanserifkr", "arabic", "hebrew", "devanagari",
+    "thai", "tamil", "bengali", "telugu", "kannada", "malayalam", "gujarati",
+    "gurmukhi", "sinhala", "khmer", "myanmar", "georgian", "armenian", "ethiopic",
+)
 
 def normalized(value: str) -> str:
     return re.sub(r"[\s_-]+", "", value).casefold()
@@ -45,10 +60,8 @@ def is_allowed_font(family: str, url: str) -> bool:
     combined = family_n + " " + url_n
     if any(keyword in combined for keyword in EXCLUDE_KEYWORDS):
         return False
-    if any(keyword in combined for keyword in ZH_KEEP_KEYWORDS):
-        return True
-    # Heuristic, not a guarantee of language coverage.
-    return family.isascii() and Path(url).name.isascii()
+    # Strict allowlist; do not fall back to all ASCII/Latin fonts.
+    return any(family_n.startswith(normalized(name)) for name in EN_KEEP_FAMILIES + ZH_KEEP_FAMILIES)
 
 
 def extract_json_object(source: str, marker: re.Match[str]) -> tuple[int, int, dict]:
@@ -119,13 +132,12 @@ def expand_entry(item: str, previous: tuple[str, str, str, str]) -> tuple[str, s
     return ff, fsf, psn, flg, cat, url
 
 
-def atomic_write(path: Path, content: str, apply: bool, backup: bool = True) -> None:
+def atomic_write(path: Path, content: str, apply: bool) -> None:
     if not apply:
         return
-    if backup:
-        backup_path = path.with_suffix(path.suffix + ".bak")
-        if not backup_path.exists():
-            shutil.copy2(path, backup_path)
+    backup = path.with_suffix(path.suffix + ".bak")
+    if not backup.exists():
+        shutil.copy2(path, backup)
     fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -136,7 +148,7 @@ def atomic_write(path: Path, content: str, apply: bool, backup: bool = True) -> 
             os.unlink(temp_name)
 
 
-def process_database(path: Path, apply: bool, backup: bool = True) -> tuple[set[Path], int, int]:
+def process_database(path: Path, apply: bool) -> tuple[set[Path], set[str], int, int]:
     source = path.read_text(encoding="utf-8")
     marker = re.search(r"\bvar\s+FNTS\s*=", source)
     if not marker:
@@ -145,6 +157,7 @@ def process_database(path: Path, apply: bool, backup: bool = True) -> tuple[set[
     original = obj["list"]
     kept: list[str] = []
     referenced: set[Path] = set()
+    kept_urls: set[str] = set()
     previous = ("", "", "0", "0")
     for raw in original:
         if not isinstance(raw, str):
@@ -155,11 +168,12 @@ def process_database(path: Path, apply: bool, backup: bool = True) -> tuple[set[
             resolved = resolve_font_path(url)
             kept.append(",".join((ff, fsf, psn, flg, cat, url)))
             referenced.add(resolved)
+            kept_urls.add(url)
     obj["list"] = kept
     replacement = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
     updated = source[:start] + replacement + source[end:]
-    atomic_write(path, updated, apply, backup)
-    return referenced, len(original), len(kept)
+    atomic_write(path, updated, apply)
+    return referenced, kept_urls, len(original), len(kept)
 
 
 def main() -> int:
@@ -167,7 +181,7 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true", help="write indexes and delete unreferenced font files")
     parser.add_argument("--yes", action="store_true", help="skip interactive confirmation (for Docker builds)")
     parser.add_argument("--keep-files", action="store_true", help="filter indexes but do not delete font files")
-    parser.add_argument("--no-backup", action="store_true", help="do not create .bak backups (for Docker builds, so backups do not ship in the image)")
+    parser.add_argument("--manifest-out", type=Path, help="write the filtered relative font URL list as JSON")
     args = parser.parse_args()
 
     if not ROOT.is_dir():
@@ -179,13 +193,15 @@ def main() -> int:
     # Parse every matching database before changing any file; fail closed on unknown formats.
     plans = []
     all_kept: set[Path] = set()
+    all_kept_urls: set[str] = set()
     for db_path in dbs_files:
         db_text = db_path.read_text(encoding="utf-8")
         if not re.search(r"\bvar\s+FNTS\s*=", db_text):
             continue
-        refs, before, after = process_database(db_path, apply=False)
+        refs, urls, before, after = process_database(db_path, apply=False)
         plans.append((db_path, before, after))
         all_kept.update(refs)
+        all_kept_urls.update(urls)
     if not plans:
         raise ValueError(f"No FNTS font index found in {ROOT / 'code' / 'dbs'}")
 
@@ -205,6 +221,8 @@ def main() -> int:
             print(f"    - {candidate.relative_to(FONTS_DIR)}")
 
     if not args.apply:
+        if args.manifest_out:
+            print("Manifest output is written only with --apply; no files changed.")
         print("Dry-run only. Re-run with --apply to modify files.")
         return 0
     if not args.yes and not args.keep_files and sys.stdin.isatty():
@@ -215,7 +233,15 @@ def main() -> int:
 
     # Re-parse and write only after every database passed validation.
     for db_path, _, _ in plans:
-        process_database(db_path, apply=True, backup=not args.no_backup)
+        process_database(db_path, apply=True)
+
+    if args.manifest_out:
+        args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
+        args.manifest_out.write_text(
+            json.dumps(sorted(all_kept_urls), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"  Wrote {len(all_kept_urls)} retained font URLs to {args.manifest_out}")
 
     removed = 0
     if not args.keep_files:
@@ -232,7 +258,7 @@ def main() -> int:
                     child.rmdir()
                 except OSError:
                     pass
-    print(f"Done. Removed {removed} font files." + ("" if args.no_backup else " Database backups use the .js.bak suffix."))
+    print(f"Done. Removed {removed} font files. Database backups use the .js.bak suffix.")
     return 0
 
 
