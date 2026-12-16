@@ -1,7 +1,10 @@
 {
   "image": "petraklux/photopea",
-  "version": "dev",
+  "version": "1.0.3",
   "source_commit": "local-build",
   "build_date_utc": "unknown",
-  "platforms": ["linux/amd64", "linux/arm64"]
+  "platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ]
 }
