@@ -16,25 +16,6 @@
 └── README.md
 ```
 
-
-## 本地构建
-
-在项目根目录执行：
-
-```bash
-docker build -t petraklux/photopea:local .
-```
-
-本地构建使用仓库内的默认 `build-info.json`。若要固定上游分支或标签，可传入：
-
-```bash
-docker build \
-  --build-arg PHOTOPEA_REF=<上游分支或标签> \
-  -t petraklux/photopea:local .
-```
-
-默认不固定上游分支，构建时克隆上游默认分支最新提交。构建日志及网页目录中的 `photopea-upstream-commit.txt` 会记录实际上游提交。
-
 ## 运行容器
 
 推荐使用 Compose：
