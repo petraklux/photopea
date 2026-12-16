@@ -25,8 +25,8 @@
 
 推送到 `main` 后自动构建 `linux/amd64` 和 `linux/arm64`，并发布：
 
-- `ramuses/photopea:latest`
-- `ramuses/photopea:1.0.1`
+- `petraklux/photopea:latest`
+- `petraklux/photopea:1.0.1`
 
 也可以在 GitHub → Actions → Build Photopea Docker Image → Run workflow 手动触发。
 
