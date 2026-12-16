@@ -20,8 +20,6 @@
 ## 运行容器
 
 ```bash
-docker compose up -d
-# 或
 docker run -d --name photopea --restart unless-stopped -p 8887:8887 petraklux/photopea:latest
 ```
 
