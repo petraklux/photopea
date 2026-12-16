@@ -1,0 +1,12 @@
+services:
+  photopea:
+    image: ramuses/photopea:latest
+    container_name: photopea
+    restart: unless-stopped
+    ports:
+      - "8887:8887"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
