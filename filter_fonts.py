@@ -119,12 +119,13 @@ def expand_entry(item: str, previous: tuple[str, str, str, str]) -> tuple[str, s
     return ff, fsf, psn, flg, cat, url
 
 
-def atomic_write(path: Path, content: str, apply: bool) -> None:
+def atomic_write(path: Path, content: str, apply: bool, backup: bool = True) -> None:
     if not apply:
         return
-    backup = path.with_suffix(path.suffix + ".bak")
-    if not backup.exists():
-        shutil.copy2(path, backup)
+    if backup:
+        backup_path = path.with_suffix(path.suffix + ".bak")
+        if not backup_path.exists():
+            shutil.copy2(path, backup_path)
     fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -135,7 +136,7 @@ def atomic_write(path: Path, content: str, apply: bool) -> None:
             os.unlink(temp_name)
 
 
-def process_database(path: Path, apply: bool) -> tuple[set[Path], int, int]:
+def process_database(path: Path, apply: bool, backup: bool = True) -> tuple[set[Path], int, int]:
     source = path.read_text(encoding="utf-8")
     marker = re.search(r"\bvar\s+FNTS\s*=", source)
     if not marker:
@@ -157,7 +158,7 @@ def process_database(path: Path, apply: bool) -> tuple[set[Path], int, int]:
     obj["list"] = kept
     replacement = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
     updated = source[:start] + replacement + source[end:]
-    atomic_write(path, updated, apply)
+    atomic_write(path, updated, apply, backup)
     return referenced, len(original), len(kept)
 
 
@@ -166,6 +167,7 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true", help="write indexes and delete unreferenced font files")
     parser.add_argument("--yes", action="store_true", help="skip interactive confirmation (for Docker builds)")
     parser.add_argument("--keep-files", action="store_true", help="filter indexes but do not delete font files")
+    parser.add_argument("--no-backup", action="store_true", help="do not create .bak backups (for Docker builds, so backups do not ship in the image)")
     args = parser.parse_args()
 
     if not ROOT.is_dir():
@@ -213,7 +215,7 @@ def main() -> int:
 
     # Re-parse and write only after every database passed validation.
     for db_path, _, _ in plans:
-        process_database(db_path, apply=True)
+        process_database(db_path, apply=True, backup=not args.no_backup)
 
     removed = 0
     if not args.keep_files:
@@ -230,7 +232,7 @@ def main() -> int:
                     child.rmdir()
                 except OSError:
                     pass
-    print(f"Done. Removed {removed} font files. Database backups use the .js.bak suffix.")
+    print(f"Done. Removed {removed} font files." + ("" if args.no_backup else " Database backups use the .js.bak suffix."))
     return 0
 
 

@@ -4,9 +4,19 @@ services:
     container_name: photopea
     restart: unless-stopped
     ports:
+      # Bind to localhost only if a reverse proxy (Nginx/Caddy) fronts it:
+      # - "127.0.0.1:8887:8887"
       - "8887:8887"
     read_only: true
     tmpfs:
       - /tmp
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8887/"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
