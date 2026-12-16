@@ -6,8 +6,8 @@ branches:
 - main
 paths:
 - version.txt
-- Dockerfile
-- filter_fonts.py
+#- Dockerfile
+#- filter_fonts.py
 
 jobs:
 build:
