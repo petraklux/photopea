@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+*.bak
+build-record.md
+release-notes.md
