@@ -17,6 +17,7 @@ on:
       - serve.py
       - download_fonts.py
       - latin-fonts.txt
+      - zh-fonts.txt
       - filter_fonts.py
       - .github/workflows/build.yml
 
