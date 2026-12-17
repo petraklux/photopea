@@ -1,6 +1,6 @@
 Photopea Docker https://hub.docker.com/r/petraklux/photopea
 
-说明：中文只有Noto Sans SC和Noto Serif SC字体，在编辑图像需输入中文时手动选择这二种字体。英文也只有一些常用字体。
+中文只有Noto Sans SC、Noto Serif SC和LXGW WenKai TC、LXGW WenKai Mono TC、LXGW Marker Gothic几种字体，在编辑图像需输入中文时手动选择这二种字体。英文也只有一些常用开源字体。
 
 
 ## 运行容器
