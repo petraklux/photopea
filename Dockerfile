@@ -42,7 +42,7 @@ WORKDIR /build/photopea
 ARG SITE_REV=
 RUN : "site=$SITE_REV" && python3 Updater.py
 
-COPY filter_fonts.py latin-fonts.txt ./
+COPY filter_fonts.py latin-fonts.txt zh-fonts.txt ./
 # 只决定、不下载：干跑并输出需要保留的字体清单（JSON）。
 # 过期的字体索引快照（上游仓库自带，字体地址已失效）会被自动忽略。
 RUN python3 filter_fonts.py --manifest-out /build/photopea-fonts.json

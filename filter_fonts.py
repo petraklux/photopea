@@ -28,21 +28,17 @@ FONTS_DIR = (ROOT / "rsrc" / "fonts").resolve()
 FONT_EXT_RE = re.compile(r"\.(otf|ttc|ttf|woff2)$", re.IGNORECASE)
 HERE = Path(__file__).resolve().parent
 LATIN_LIST_FILE = Path(os.environ.get("LATIN_FONT_LIST", HERE / "latin-fonts.txt"))
+ZH_LIST_FILE = Path(os.environ.get("ZH_FONT_LIST", HERE / "zh-fonts.txt"))
+CJK_FLAG = 128  # FLG 的第 7 位：上游中文字体（Noto SC/TC、Source Han、ZCOOL、马善政等）都带这一位
 THUMB_W, THUMB_H, THUMB_COLS = 120, 20, 16  # fonts.png: 每个字体一块 120x20，共 16 列，按列填充
 
 # 运行时由命令行设置
 LATIN_MODE = "list"          # list: 只保留 latin-fonts.txt 里的；all: 保留所有英文名字体
 LATIN_FAMILIES: set[str] = set()
+ZH_RULES: dict[str, set[str] | None] = {}   # 家族(规范化) -> 允许的字重(规范化)集合；None 表示全部字重
 DROP_MISSING = False
 
 # Match normalized family names or relative font paths. Keep this list conservative.
-# 中文：按规范化后的家族名前缀匹配（沿用你的名单）。
-ZH_KEEP_FAMILIES = (
-    "notosanssc", "notoserifsc",
-    "microsoftyahei", "yahei", "simsun", "simhei",
-    "kaiti", "fangsong", "lxgw",
-)
-
 # 明确排除的非目标文字系统（在家族名或文件路径中出现即排除）。
 EXCLUDE_KEYWORDS = (
     "notosansjp", "notoserifjp", "notosanskr", "notoserifkr",
@@ -65,13 +61,27 @@ def load_latin_families(path: Path) -> set[str]:
     return names
 
 
-def is_allowed_font(family: str, url: str) -> bool:
+def load_zh_rules(path: Path) -> dict[str, set[str] | None]:
+    """每行一个家族；"家族: 字重1, 字重2" 表示只保留这些字重（用于体积很大的 Source Han）。"""
+    rules: dict[str, set[str] | None] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        family, _, styles = line.partition(":")
+        wanted = {normalized(x) for x in styles.split(",") if x.strip()}
+        rules[normalized(family)] = wanted or None
+    return rules
+
+
+def is_allowed_font(family: str, style: str, url: str) -> bool:
     family_n, url_n = normalized(family), normalized(url)
     combined = family_n + " " + url_n
     if any(keyword in combined for keyword in EXCLUDE_KEYWORDS):
         return False
-    if any(family_n.startswith(name) for name in ZH_KEEP_FAMILIES):
-        return True
+    if family_n in ZH_RULES:
+        styles = ZH_RULES[family_n]
+        return styles is None or normalized(style) in styles
     if LATIN_MODE == "all":
         # Heuristic, not a guarantee of language coverage.
         return family.isascii() and Path(url).name.isascii()
@@ -174,6 +184,8 @@ class DbResult:
     after: int = 0
     kept_index: list[int] = field(default_factory=list)   # 保留项在原列表里的下标
     families: set[str] = field(default_factory=set)       # 索引里出现过的家族（规范化）
+    cjk_all: set[str] = field(default_factory=set)        # 带 CJK 标志的家族（原名）
+    cjk_kept: set[str] = field(default_factory=set)       # 其中被保留的
 
 
 def process_database(path: Path, apply: bool, backup: bool = True) -> DbResult:
@@ -192,13 +204,18 @@ def process_database(path: Path, apply: bool, backup: bool = True) -> DbResult:
         ff, fsf, psn, flg, cat, url = expand_entry(raw, previous)
         previous = (ff, fsf, flg, cat)
         res.families.add(normalized(ff))
-        if is_allowed_font(ff, url):
+        is_cjk = flg.isdigit() and int(flg) & CJK_FLAG != 0
+        if is_cjk:
+            res.cjk_all.add(ff)
+        if is_allowed_font(ff, fsf, url):
             resolved = resolve_font_path(url)
             if DROP_MISSING and not resolved.is_file():
                 continue
             kept.append(",".join((ff, fsf, psn, flg, cat, url)))
             res.kept_index.append(idx)
             res.referenced.add(resolved)
+            if is_cjk:
+                res.cjk_kept.add(ff)
     obj["list"] = kept
     res.after = len(kept)
     replacement = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
@@ -263,7 +280,7 @@ def active_dbs_files(dbs_files: list[Path]) -> list[Path]:
 
 
 def main() -> int:
-    global LATIN_MODE, LATIN_FAMILIES, DROP_MISSING
+    global LATIN_MODE, LATIN_FAMILIES, DROP_MISSING, ZH_RULES
     parser = argparse.ArgumentParser(description="Filter Photopea fonts safely")
     parser.add_argument("--apply", action="store_true", help="write indexes and delete unreferenced font files")
     parser.add_argument("--yes", action="store_true", help="skip interactive confirmation (for Docker builds)")
@@ -279,6 +296,7 @@ def main() -> int:
     DROP_MISSING = args.drop_missing
     if LATIN_MODE == "list":
         LATIN_FAMILIES = load_latin_families(LATIN_LIST_FILE)
+    ZH_RULES = load_zh_rules(ZH_LIST_FILE)
 
     if not ROOT.is_dir():
         raise FileNotFoundError(f"Photopea root does not exist: {ROOT}")
@@ -303,11 +321,20 @@ def main() -> int:
     if not plans:
         raise ValueError(f"No FNTS font index found in {ROOT / 'code' / 'dbs'}")
 
-    if LATIN_MODE == "list" and args.manifest_out:
+    if args.manifest_out:
         seen = set().union(*(r.families for _, r in plans))
-        missing_names = sorted(n for n in LATIN_FAMILIES if n not in seen)
-        if missing_names:
-            print(f"  提示: latin-fonts.txt 中有 {len(missing_names)} 个名字在字体库里没找到: " + ", ".join(missing_names))
+        if LATIN_MODE == "list":
+            missing_names = sorted(n for n in LATIN_FAMILIES if n not in seen)
+            if missing_names:
+                print(f"  提示: latin-fonts.txt 中有 {len(missing_names)} 个名字在字体库里没找到: " + ", ".join(missing_names))
+        missing_zh = sorted(n for n in ZH_RULES if n not in seen)
+        if missing_zh:
+            print(f"  提示: zh-fonts.txt 中有 {len(missing_zh)} 个名字在字体库里没找到: " + ", ".join(missing_zh))
+        cjk_all = set().union(*(r.cjk_all for _, r in plans))
+        cjk_kept = set().union(*(r.cjk_kept for _, r in plans))
+        print(f"  带中日韩标志（FLG 第 7 位）的字体家族共 {len(cjk_all)} 个，保留 {len(cjk_kept)} 个")
+        print("  保留的 CJK 家族: " + (", ".join(sorted(cjk_kept)) or "（无）"))
+        print("  未保留的 CJK 家族: " + (", ".join(sorted(cjk_all - cjk_kept)) or "（无）"))
 
     if args.manifest_out:
         rels = sorted(p.relative_to(FONTS_DIR).as_posix() for p in all_kept)

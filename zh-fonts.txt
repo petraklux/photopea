@@ -1,0 +1,27 @@
+# 保留的中文（CJK）字体，一行一个，家族名需与字体库中的完全一致（不区分大小写和空格）。
+# 写成 "家族: 字重1, 字重2" 表示只保留这些字重（适合体积很大的 Source Han，每个字重一个 .ttc 文件）。
+# 构建日志会打印"保留的 / 未保留的 CJK 家族"和"这里写了但字体库里没找到"的名字，照着改即可。
+#
+# 注意：微软雅黑、黑体、楷体等系统字体不在 Photopea 的上游字体库里（2.txt 实测没有），
+#       它们只能通过浏览器的"本地字体"使用，无法打进镜像。
+
+Noto Sans SC
+Noto Serif SC
+LXGW WenKai TC
+LXGW WenKai Mono TC
+LXGW Marker Gothic
+
+# --- 可选：取消注释即可保留 ---
+# Photopea 官方把思源黑体/宋体作为中文主力字体。每个字重是一个很大的 .ttc 文件，所以只留常规和粗体：
+# Source Han Sans: Regular, Bold
+# Source Han Serif: Regular, Bold
+# 艺术字体（体积较小）：
+# ZCOOL KuaiLe
+# ZCOOL QingKe HuangYou
+# ZCOOL XiaoWei
+# Ma Shan Zheng
+# 繁体/港版 Noto：
+# Noto Sans TC
+# Noto Serif TC
+# Noto Sans HK
+# Noto Serif HK
