@@ -23,7 +23,7 @@ docker rm -f photopea
 
 ## 字体策略
 
-- 中文：只保留 `zh-fonts.txt` 里列出的家族（可写成 `家族: Regular, Bold` 只留指定字重）。
-- 英文：只保留 `latin-fonts.txt` 里列出的一些常用开源字体家族，需**完全一致**（同一家族的所有字重都保留）。
+- 中文：只保留 `zh-fonts.txt` 里列出的字体。
+- 英文：只保留 `latin-fonts.txt` 里列出的一些常用开源字体。
 - 其他语种由 `EXCLUDE_KEYWORDS` 排除。
 
